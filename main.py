@@ -222,16 +222,37 @@ def search(P, SATX, sol, F, PD):
                 lsb = mm & -mm
                 mm ^= lsb
                 biv |= 1 << ((lsb.bit_length() - 1) // 10)
-            best_key = (-1, -1)
+            cands = []
+            best_biv = -1
             while m:
                 lsb = m & -m
                 m ^= lsb
                 cell = (lsb.bit_length() - 1) // 10
-                key = ((biv & _PEER[cell]).bit_count(),
-                       (F & _PEER[cell]).bit_count())
-                if key > best_key:
-                    best_key = key
-                    field = cell
+                b = (biv & _PEER[cell]).bit_count()
+                if b > best_biv:
+                    best_biv = b
+                    cands = [cell]
+                elif b == best_biv:
+                    cands.append(cell)
+            if len(cands) == 1:
+                field = cands[0]
+            else:
+                e3 = (counts ^ _KFO[3]) & _M3
+                nz3 = (e3 | (e3 >> 1) | (e3 >> 2) | (e3 >> 3)) & _FO
+                eq3 = (_FO ^ nz3) & _CELLX
+                tri = 0
+                mm = eq3
+                while mm:
+                    lsb = mm & -mm
+                    mm ^= lsb
+                    tri |= 1 << ((lsb.bit_length() - 1) // 10)
+                best_key = (-1, -1)
+                for cell in cands:
+                    key = ((tri & _PEER[cell]).bit_count(),
+                           (F & _PEER[cell]).bit_count())
+                    if key > best_key:
+                        best_key = key
+                        field = cell
             break
         if eqk and fallback < 0:
             fallback = ((eqk & -eqk).bit_length() - 1) // 10
