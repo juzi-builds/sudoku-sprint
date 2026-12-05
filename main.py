@@ -1,25 +1,11 @@
-"""Fast batch Sudoku solver for the make.fun 64-Grid Sudoku Sprint.
+"""Batch Sudoku solver: exact cover packed into one big integer.
 
-Reads one batch file from /input/<id>.in (first line N, then N lines of
-81 digits) and writes the N solutions to /output/<id>.out.
-
-Method: exact cover packed into one big integer.  A placement is a
-(cell, digit) pair; there are 729.  Each placement covers four
-constraints (its cell, its row-digit, its column-digit and its
-box-digit), 324 in all.  The state P holds, in four views of 81
-fields each, the placements still possible: field f is a 10-bit slot
-whose low 9 bits mark the placements covering constraint f (bit 9 is
-a guard, always set, so per-field arithmetic never borrows across
-fields).  One SWAR population count over the 324 fields gives every
-constraint's remaining placement count at once, so forced placements
-(a constraint down to one placement: naked and hidden singles alike),
-dead constraints (count zero, unsatisfied) and the branching
-constraint (fewest placements, at least two) all read off the same
-counts.  Taking a placement is one AND with its precomputed conflict
-mask.  Branching picks the tightest constraint, preferring a cell
-with the most filled peers, and tries its placements least
-constraining first.  Every grid is known to have exactly one
-solution, so the first complete grid found is the answer.
+729 placements (cell, digit), 324 constraints (cell, row-digit,
+column-digit, box-digit) as 10-bit fields (9 placement bits + guard).
+One SWAR popcount gives every constraint's remaining count per wave;
+count-1 constraints are forced placements, count-0 unsatisfied is a
+contradiction, and branching takes the tightest constraint.  Reads
+/input/<id>.in (N then N 81-digit grids), writes /output/<id>.out.
 """
 
 import os
@@ -51,28 +37,18 @@ def _build():
     # POS2P[bit position]: the placement whose view bit sits there.
     pos2p = [0] * 3240
     for f in range(81):
-        base = 10 * f
-        p0 = f * 9
-        for k in range(9):
-            pos2p[base + k] = p0 + k
+        pos2p[10 * f:10 * f + 9] = range(f * 9, f * 9 + 9)
     for f in range(81, 162):
         r, d = divmod(f - 81, 9)
-        base = 10 * f
-        p0 = r * 81 + d
-        for k in range(9):
-            pos2p[base + k] = p0 + k * 9
+        pos2p[10 * f:10 * f + 9] = range(r * 81 + d, r * 81 + d + 81, 9)
     for f in range(162, 243):
         c, d = divmod(f - 162, 9)
-        base = 10 * f
-        p0 = c * 9 + d
-        for k in range(9):
-            pos2p[base + k] = p0 + k * 81
+        pos2p[10 * f:10 * f + 9] = range(c * 9 + d, c * 9 + d + 729, 81)
     for f in range(243, 324):
         b, d = divmod(f - 243, 9)
-        base = 10 * f
         cell0 = 27 * (b // 3) + 3 * (b % 3)
-        for k in range(9):
-            pos2p[base + k] = (cell0 + (k // 3) * 9 + k % 3) * 9 + d
+        pos2p[10 * f:10 * f + 9] = [(cell0 + (k // 3) * 9 + k % 3) * 9 + d
+                                    for k in range(9)]
     # CMASK[f]: every view bit of every placement covering constraint f,
     # written as the four views' regular patterns.  FO9 has bits at
     # 10*d (d = 0..8); FO90 has bits at 90*r (r = 0..8); BOXSTEP10 has
@@ -171,6 +147,8 @@ def propagate(P, SATX, sol, F, PD):
     _PDIG = PDIG
     _PEER = PEER
     while True:
+        if (SATX & _CELLX) == _CELLX:
+            return P, SATX, sol, F, 0
         # Placement count of every field, packed in each field's low nibble.
         x = P & _MLOW
         x = x - ((x >> 1) & _M1)
@@ -184,8 +162,6 @@ def propagate(P, SATX, sol, F, PD):
         eq1 = le1 & counts
         if (le1 ^ eq1) & ~SATX:
             return None
-        if (SATX & _CELLX) == _CELLX:
-            return P, SATX, sol, F, counts
         if not eq1:
             return P, SATX, sol, F, counts
         m = P & (eq1 * 511)
@@ -282,16 +258,21 @@ def solve(grid):
 
 
 def main():
+    # The grader mounts the case at /input/<id>.in and expects /output/<id>.out;
+    # its process driver passes those host directories as MAKEFUN_INPUT_DIR /
+    # MAKEFUN_OUTPUT_DIR instead, so honor the env vars when present.
+    in_dir = os.environ.get("MAKEFUN_INPUT_DIR") or "/input"
+    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output"
     in_path = None
     out_path = None
     try:
-        names = os.listdir("/input")
+        names = os.listdir(in_dir)
     except OSError:
         names = []
     for name in names:
         if name.endswith(".in"):
-            in_path = "/input/" + name
-            out_path = "/output/" + name[:-3] + ".out"
+            in_path = in_dir + "/" + name
+            out_path = out_dir + "/" + name[:-3] + ".out"
             break
     if in_path is None:
         data = sys.stdin.buffer.read()
@@ -299,6 +280,8 @@ def main():
         with open(in_path, "rb") as f:
             data = f.read()
     toks = data.split()
+    if not toks:
+        os._exit(1)
     n = int(toks[0])
     out = []
     for k in range(n):
