@@ -156,7 +156,7 @@ def propagate(P, SATX, sol, F, PD):
         counts = x + ((P >> 8) & _FO)
         # Fields with count 0 or 1: nibble bits 1-3 all zero.
         t = counts & _M1110
-        nz = (t | (t >> 1) | (t >> 2) | (t >> 3)) & _FO
+        nz = ((t >> 1) | (t >> 2) | (t >> 3)) & _FO
         le1 = _FO ^ nz
         eq1 = le1 & counts
         if (le1 ^ eq1) & ~SATX:
