@@ -38,14 +38,12 @@ def _build():
     pos2p = [0] * 3240
     for f in range(81):
         pos2p[10 * f:10 * f + 9] = range(f * 9, f * 9 + 9)
-    for f in range(81, 162):
-        r, d = divmod(f - 81, 9)
+    pairs = [(a, d) for a in range(9) for d in range(9)]
+    for f, (r, d) in enumerate(pairs, 81):
         pos2p[10 * f:10 * f + 9] = range(r * 81 + d, r * 81 + d + 81, 9)
-    for f in range(162, 243):
-        c, d = divmod(f - 162, 9)
+    for f, (c, d) in enumerate(pairs, 162):
         pos2p[10 * f:10 * f + 9] = range(c * 9 + d, c * 9 + d + 729, 81)
-    for f in range(243, 324):
-        b, d = divmod(f - 243, 9)
+    for f, (b, d) in enumerate(pairs, 243):
         cell0 = 27 * (b // 3) + 3 * (b % 3)
         pos2p[10 * f:10 * f + 9] = [(cell0 + (k // 3) * 9 + k % 3) * 9 + d
                                     for k in range(9)]
@@ -58,7 +56,7 @@ def _build():
     boxstep10 = sum(1 << (10 * o) for o in (0, 1, 2, 9, 10, 11, 18, 19, 20))
     cmask = [0] * 324
     for i in range(81):
-        r, c = divmod(i, 9)
+        r, c = i // 9, i % 9
         b = (r // 3) * 3 + c // 3
         pos = (r % 3) * 3 + c % 3
         cmask[i] = ((0x1FF << (10 * i)) | (fo9 << (10 * (81 + 9 * r) + c))
@@ -92,12 +90,13 @@ def _build():
     # SATBITS[p]: the field-start bits of p's four constraints.
     # CONFLICT[p]: p plus every placement sharing a constraint with p.
     # NCONFLICT[p]: taking p ANDs the state with this.
+    _ALL = ALL
     powf = [1 << (10 * f) for f in range(324)]
     satbits = [0] * 729
     conflict = [0] * 729
     nconflict = [0] * 729
     for i in range(81):
-        r, c = divmod(i, 9)
+        r, c = i // 9, i % 9
         b = (r // 3) * 3 + c // 3
         f1b = 81 + r * 9
         f2b = 162 + c * 9
@@ -109,7 +108,7 @@ def _build():
             satbits[p] = s0 | powf[f1b + d] | powf[f2b + d] | powf[f3b + d]
             cf = c0 | cmask[f1b + d] | cmask[f2b + d] | cmask[f3b + d]
             conflict[p] = cf
-            nconflict[p] = ALL ^ cf
+            nconflict[p] = _ALL ^ cf
     return peer, pos2p, satbits, conflict, nconflict
 
 
@@ -193,47 +192,61 @@ def search(P, SATX, sol, F, PD):
     P, SATX, sol, F, counts = got
     if (SATX & CELLX) == CELLX:
         return sol
+    _FO = FO
+    _M3 = M3
+    _CELLX = CELLX
+    _KFO = KFO
+    _PEER = PEER
+    _POS2P = POS2P
+    _CONFLICT = CONFLICT
+    _NCONFLICT = NCONFLICT
+    _SATBITS = SATBITS
+    _PCELL = PCELL
+    _PDIG = PDIG
+    _BIT = BIT
     field = -1
+    fallback = -1
     for k in range(2, 10):
-        e = (counts ^ KFO[k]) & M3
-        nz = (e | (e >> 1) | (e >> 2) | (e >> 3)) & FO
-        eqk = FO ^ nz
-        m = eqk & CELLX
+        e = (counts ^ _KFO[k]) & _M3
+        nz = (e | (e >> 1) | (e >> 2) | (e >> 3)) & _FO
+        eqk = _FO ^ nz
+        m = eqk & _CELLX
         if m:
             best_deg = -1
             while m:
                 lsb = m & -m
                 m ^= lsb
                 cell = (lsb.bit_length() - 1) // 10
-                deg = (F & PEER[cell]).bit_count()
+                deg = (F & _PEER[cell]).bit_count()
                 if deg > best_deg:
                     best_deg = deg
                     field = cell
             break
-        if eqk:
-            field = ((eqk & -eqk).bit_length() - 1) // 10
-            break
+        if eqk and fallback < 0:
+            fallback = ((eqk & -eqk).bit_length() - 1) // 10
+    if field < 0:
+        field = fallback
     bits = (P >> (10 * field)) & 0x1FF
     placements = []
     base = 10 * field
     while bits:
         lsb = bits & -bits
         bits ^= lsb
-        placements.append(POS2P[base + lsb.bit_length() - 1])
+        placements.append(_POS2P[base + lsb.bit_length() - 1])
     # Least constraining placement first: fewest live placements removed.
     if len(placements) == 2:
         a, b = placements
-        if (P & CONFLICT[b]).bit_count() < (P & CONFLICT[a]).bit_count():
+        if (P & _CONFLICT[b]).bit_count() < (P & _CONFLICT[a]).bit_count():
             placements = [b, a]
     else:
-        placements.sort(key=lambda p: (P & CONFLICT[p]).bit_count())
+        placements.sort(key=lambda p: (P & _CONFLICT[p]).bit_count())
     for p in placements:
         sol2 = bytearray(sol)
         PD2 = PD[:]
-        cell = PCELL[p]
-        sol2[cell] = PDIG[p]
-        PD2[PDIG[p] - 1] |= BIT[cell]
-        got = search(P & NCONFLICT[p], SATX | SATBITS[p], sol2, F | BIT[cell], PD2)
+        cell = _PCELL[p]
+        sol2[cell] = _PDIG[p]
+        PD2[_PDIG[p] - 1] |= _BIT[cell]
+        got = search(P & _NCONFLICT[p], SATX | _SATBITS[p], sol2, F | _BIT[cell], PD2)
         if got is not None:
             return got
     return None
@@ -241,20 +254,23 @@ def search(P, SATX, sol, F, PD):
 
 def solve(grid):
     """Solve one 81-byte grid; returns a bytearray of digits 1..9."""
-    P = ALL
+    mask = 0
     SATX = 0
     sol = bytearray(81)
     PD = [0] * 9
     F = 0
+    _CONFLICT = CONFLICT
+    _SATBITS = SATBITS
+    _BIT = BIT
     for i, b in enumerate(grid):
         if b != 48:
             p = i * 9 + (b - 49)
-            P &= NCONFLICT[p]
-            SATX |= SATBITS[p]
+            mask |= _CONFLICT[p]
+            SATX |= _SATBITS[p]
             sol[i] = b - 48
-            PD[b - 49] |= BIT[i]
-            F |= BIT[i]
-    return search(P, SATX, sol, F, PD)
+            PD[b - 49] |= _BIT[i]
+            F |= _BIT[i]
+    return search(ALL & ~mask, SATX, sol, F, PD)
 
 
 def main():
