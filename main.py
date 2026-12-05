@@ -212,14 +212,25 @@ def search(P, SATX, sol, F, PD):
         eqk = _FO ^ nz
         m = eqk & _CELLX
         if m:
-            best_deg = -1
+            # cells with exactly 2 candidates, as an 81-bit mask
+            e2 = (counts ^ _KFO[2]) & _M3
+            nz2 = (e2 | (e2 >> 1) | (e2 >> 2) | (e2 >> 3)) & _FO
+            eq2 = (_FO ^ nz2) & _CELLX
+            biv = 0
+            mm = eq2
+            while mm:
+                lsb = mm & -mm
+                mm ^= lsb
+                biv |= 1 << ((lsb.bit_length() - 1) // 10)
+            best_key = (-1, -1)
             while m:
                 lsb = m & -m
                 m ^= lsb
                 cell = (lsb.bit_length() - 1) // 10
-                deg = (F & _PEER[cell]).bit_count()
-                if deg > best_deg:
-                    best_deg = deg
+                key = ((biv & _PEER[cell]).bit_count(),
+                       (F & _PEER[cell]).bit_count())
+                if key > best_key:
+                    best_key = key
                     field = cell
             break
         if eqk and fallback < 0:
